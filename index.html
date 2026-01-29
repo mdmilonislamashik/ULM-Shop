@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emoji Puzzle Master - Bomb Edition</title>
+    <style>
+        :root { 
+            --bg: #121212; 
+            --card: rgba(255, 255, 255, 0.1); 
+            --accent: #00d2ff; 
+            --success: #4cd137; 
+            --danger: #e84118; 
+            --btn-gray: #7f8c8d; 
+        }
+        body { 
+            margin: 0; 
+            background: radial-gradient(circle at center, #1e272e, #000); 
+            color: white; 
+            font-family: 'Segoe UI', sans-serif; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            height: 100vh; 
+            overflow: hidden; 
+        }
+        .status-bar { margin-top: 15px; display: flex; gap: 15px; z-index: 10; }
+        .stat-pill { 
+            background: var(--card); padding: 8px 20px; border-radius: 25px; 
+            border: 1px solid rgba(255,255,255,0.1); text-align: center; 
+            backdrop-filter: blur(5px); 
+        }
+        .stat-pill span { display: block; font-weight: bold; font-size: 1.2rem; }
+        .label { font-size: 0.7rem; opacity: 0.7; text-transform: uppercase; }
+        .progress-container { width: 85%; height: 8px; background: #333; border-radius: 4px; margin: 20px 0; overflow: hidden; }
+        #progress-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #00d2ff, #3a86ff); transition: width 0.2s; }
+        canvas { background: rgba(255,255,255,0.02); border-radius: 15px; box-shadow: 0 0 30px rgba(0,0,0,0.5); touch-action: none; }
+        
+        .overlay { 
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); 
+            background: white; color: #333; padding: 30px; border-radius: 20px; 
+            text-align: center; display: none; width: 280px; 
+            box-shadow: 0 10px 50px rgba(0,0,0,0.5); z-index: 100; 
+        }
+        .overlay.active { display: block; animation: pop 0.3s ease-out; }
+        
+        /* 3D Sad Emoji Styling */
+        .sad-emoji {
+            font-size: 80px;
+            margin: 10px 0;
+            filter: drop-shadow(0 10px 10px rgba(0,0,0,0.2));
+            display: inline-block;
+            animation: bounce 2s infinite;
+        }
+
+        @keyframes bounce {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+
+        @keyframes pop { 
+            0% { transform: translate(-50%, -50%) scale(0.8); } 
+            100% { transform: translate(-50%, -50%) scale(1); } 
+        }
+        
+        button { 
+            background: #3a86ff; color: white; border: none; padding: 12px 15px; 
+            border-radius: 10px; font-size: 0.9rem; cursor: pointer; width: 100%; 
+            font-weight: bold; margin-top: 10px;
+        }
+        .bonus-text { position: fixed; color: #4cd137; font-weight: bold; pointer-events: none; animation: floatUp 0.8s forwards; }
+        @keyframes floatUp { to { transform: translateY(-50px); opacity: 0; } }
+    </style>
+</head>
+<body>
+
+    <div class="status-bar">
+        <div class="stat-pill"><span class="label">লেভেল</span><span id="lvl-val">1</span></div>
+        <div class="stat-pill"><span class="label">টার্গেট</span><span id="next-val" style="color:var(--accent)">1</span></div>
+        <div class="stat-pill"><span class="label">সময়</span><span id="time-val">20</span></div>
+    </div>
+
+    <div class="progress-container"><div id="progress-fill"></div></div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="win-screen" class="overlay">
+        <h2 style="margin:0; color:var(--success)">অসাধারণ! 🌟</h2>
+        <p>লেভেল শেষ হয়েছে!</p>
+        <button onclick="changeLevel(1)">পরবর্তী লেভেল</button>
+    </div>
+
+    <div id="fail-screen" class="overlay">
+        <div class="sad-emoji">☹️</div>
+        <h2 id="fail-title" style="margin:0; color:var(--danger)">সময় শেষ! ⏳</h2>
+        <p id="fail-msg">আবার চেষ্টা করবেন?</p>
+        <button onclick="changeLevel(0)">আবার খেলুন</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let level = 1;
+        let nextNumber = 1;
+        let timeLeft = 20;
+        let totalTime = 20;
+        let items = [];
+        let gameActive = false;
+        let timerId;
+        const emojis = ['🍎', '🍋', '🍇', '🍓', '🍒', '🍑', '🍍', '🥝', '🍉', '🍊'];
+
+        class Item {
+            constructor(num, isBomb = false) {
+                this.num = num;
+                this.isBomb = isBomb;
+                this.emoji = isBomb ? '💣' : emojis[(level-1) % emojis.length];
+                this.r = 35;
+                this.x = Math.random() * (canvas.width - this.r * 2) + this.r;
+                this.y = Math.random() * (canvas.height - this.r * 2) + this.r;
+                let speedScale = 0.5 + (level * 0.1);
+                this.dx = (Math.random() - 0.5) * speedScale;
+                this.dy = (Math.random() - 0.5) * speedScale;
+                this.active = true;
+            }
+
+            draw() {
+                if (!this.active) return;
+                ctx.save();
+                ctx.font = `${this.r * 1.5}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.emoji, this.x, this.y);
+                
+                if (!this.isBomb) {
+                    ctx.fillStyle = 'white';
+                    ctx.strokeStyle = 'black';
+                    ctx.lineWidth = 3;
+                    ctx.font = `bold ${this.r}px Arial`;
+                    ctx.strokeText(this.num, this.x, this.y + 2);
+                    ctx.fillText(this.num, this.x, this.y + 2);
+                }
+                ctx.restore();
+            }
+
+            update() {
+                this.x += this.dx;
+                this.y += this.dy;
+                if (this.x < this.r || this.x > canvas.width - this.r) this.dx *= -1;
+                if (this.y < this.r || this.y > canvas.height - this.r) this.dy *= -1;
+            }
+        }
+
+        function initLevel() {
+            items = [];
+            nextNumber = 1;
+            let count = 2 + level;
+            if(count > 10) count = 10;
+            
+            totalTime = Math.max(10, 20 - level);
+            timeLeft = totalTime;
+            gameActive = true;
+            
+            document.getElementById('lvl-val').innerText = level;
+            document.getElementById('next-val').innerText = nextNumber;
+            document.querySelectorAll('.overlay').forEach(o => o.classList.remove('active'));
+
+            // ফল যোগ করা
+            for(let i=1; i<=count; i++) items.push(new Item(i, false));
+            
+            // বোমা যোগ করা (লেভেল বাড়লে বোমার সংখ্যা বাড়বে)
+            let bombCount = Math.floor(level / 2) + 1;
+            for(let i=0; i<bombCount; i++) items.push(new Item(0, true));
+
+            if(timerId) clearInterval(timerId);
+            timerId = setInterval(updateTimer, 100);
+            animate();
+        }
+
+        function updateTimer() {
+            if (!gameActive) return;
+            timeLeft -= 0.1;
+            if(timeLeft <= 0) {
+                gameOver("সময় শেষ! ⏳", "খুবই ধীর গতি! আবার চেষ্টা করুন।");
+            }
+            document.getElementById('time-val').innerText = Math.ceil(timeLeft);
+            document.getElementById('progress-fill').style.width = (timeLeft/totalTime)*100 + "%";
+        }
+
+        function animate() {
+            if (!gameActive) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            items.forEach(item => {
+                item.update();
+                item.draw();
+            });
+            requestAnimationFrame(animate);
+        }
+
+        function gameOver(title, msg) {
+            gameActive = false;
+            clearInterval(timerId);
+            document.getElementById('fail-title').innerText = title;
+            document.getElementById('fail-msg').innerText = msg;
+            document.getElementById('fail-screen').classList.add('active');
+        }
+
+        function handleInput(e) {
+            if (!gameActive) return;
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            const x = clientX - rect.left;
+            const y = clientY - rect.top;
+
+            items.forEach(item => {
+                if (item.active && Math.hypot(item.x - x, item.y - y) < item.r) {
+                    if (item.isBomb) {
+                        gameOver("বোমা ফেটেছে! 💥", "সাবধান! বোমায় চাপ লেগেছে।");
+                    } else if (item.num === nextNumber) {
+                        item.active = false;
+                        nextNumber++;
+                        timeLeft += 1.5;
+                        showBonus(clientX, clientY, "+1.5s", "#4cd137");
+                        if (nextNumber > items.filter(i => !i.isBomb).length) {
+                            gameActive = false;
+                            setTimeout(() => { document.getElementById('win-screen').classList.add('active'); }, 300);
+                        }
+                        document.getElementById('next-val').innerText = (nextNumber <= items.filter(i => !i.isBomb).length) ? nextNumber : '✔';
+                    }
+                }
+            });
+        }
+
+        function showBonus(x, y, text, color) {
+            const div = document.createElement('div');
+            div.className = 'bonus-text';
+            div.innerText = text;
+            div.style.left = x + 'px';
+            div.style.top = y + 'px';
+            div.style.color = color;
+            document.body.appendChild(div);
+            setTimeout(() => div.remove(), 800);
+        }
+
+        function changeLevel(dir) {
+            if (dir === 0) level = level; // Re-try same level
+            else level += dir;
+            if (level < 1) level = 1;
+            initLevel();
+        }
+
+        function resize() {
+            canvas.width = Math.min(window.innerWidth - 30, 500);
+            canvas.height = Math.min(window.innerHeight - 250, 400);
+            initLevel();
+        }
+
+        canvas.addEventListener('mousedown', handleInput);
+        canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleInput(e); });
+        window.addEventListener('resize', resize);
+        resize();
+    </script>
+</body>
+</html>
